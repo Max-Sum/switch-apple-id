@@ -171,7 +171,6 @@ on switchToAppleID(account)
 	my dismissExistingLoginSheet()
 	set clickedAuthActionName to my clickCurrentStoreAuthActionItem()
 	if my textMatchesAny(clickedAuthActionName, signOutMenuItemNames) then
-		my waitForStoreAuthActionItemNamed(signInMenuItemNames)
 		my dismissExistingLoginSheet()
 		my clickStoreAuthActionItemNamed(signInMenuItemNames)
 	end if
@@ -413,24 +412,22 @@ on waitForAppStoreWindow()
 	error "未找到 App Store 窗口。"
 end waitForAppStoreWindow
 
-on waitForStoreAuthActionItemNamed(targetNames)
+on clickStoreAuthActionItemNamed(targetNames)
 	repeat 40 times
 		try
-			if my storeAuthActionItemNamed(targetNames) is not missing value then return true
+			tell application "System Events"
+				tell application process appStoreProcessName
+					set authActionItem to my storeAuthActionItemNamed(targetNames)
+					if authActionItem is not missing value then
+						click authActionItem
+						return true
+					end if
+				end tell
+			end tell
 		end try
 		delay 0.25
 	end repeat
 	error "未找到目标认证菜单项。"
-end waitForStoreAuthActionItemNamed
-
-on clickStoreAuthActionItemNamed(targetNames)
-	tell application "System Events"
-		tell application process appStoreProcessName
-			set authActionItem to my storeAuthActionItemNamed(targetNames)
-			if authActionItem is missing value then error "未找到目标认证菜单项。"
-			click authActionItem
-		end tell
-	end tell
 end clickStoreAuthActionItemNamed
 
 on clickCurrentStoreAuthActionItem()
