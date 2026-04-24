@@ -11,6 +11,9 @@ property registryFormatPrefix : "v1|"
 property registrySeparator : "|||"
 property manageAppleIDsOption : "增加、删除 Apple ID"
 property supportedCommands : {"switch", "add", "delete", "manage", "help"}
+property storeMenuBarItemNames : {"商店", "Store", "ストア", "스토어"}
+property signInMenuItemNames : {"登录", "登入", "Sign In", "サインイン", "로그인"}
+property signOutMenuItemNames : {"登出", "退出登录", "Sign Out", "サインアウト", "로그아웃"}
 
 -- Assumptions:
 -- 1. 双击启动是默认使用方式；无参数或无效参数都进入交互模式。
@@ -155,13 +158,8 @@ end deleteAppleIDByValue
 
 on switchToAppleID(account)
 	set pwd to my ensurePasswordForAccount(account)
-	set uiNames to my detectLocalizedMenuNames()
-	set menuNameOfStore to item 1 of uiNames
-	set signInMenuItem to item 2 of uiNames
-	set signOutMenuItem to item 3 of uiNames
 	
 	tell application "App Store" to activate
-	delay 1
 	
 	tell application "System Events"
 		tell application process appStoreProcessName
@@ -171,13 +169,16 @@ on switchToAppleID(account)
 	
 	my waitForAppStoreWindow()
 	my dismissExistingLoginSheet()
-	my trySignOut(menuNameOfStore, signOutMenuItem)
-	delay 1.5
-	my dismissExistingLoginSheet()
-	my clickMenuItem(menuNameOfStore, signInMenuItem)
+	set clickedAuthActionName to my clickCurrentStoreAuthActionItem()
+	if my textMatchesAny(clickedAuthActionName, signOutMenuItemNames) then
+		my waitForStoreAuthActionItemNamed(signInMenuItemNames)
+		my dismissExistingLoginSheet()
+		my clickStoreAuthActionItemNamed(signInMenuItemNames)
+	end if
+	
 	my waitForLoginForm()
 	my fillFirstStep(account)
-	delay 2
+	my waitForSecondStepReady(account)
 	my fillSecondStep(account, pwd)
 end switchToAppleID
 
@@ -370,15 +371,6 @@ on trimText(theText)
 	return x
 end trimText
 
-on detectLocalizedMenuNames()
-	set lang to user locale of (system info)
-	if lang starts with "zh" then
-		return {"商店", "登录", "退出登录"}
-	else
-		return {"Store", "Sign In", "Sign Out"}
-	end if
-end detectLocalizedMenuNames
-
 on promptForInput(dialogTitle, dialogMessage, hiddenAnswer, defaultValue)
 	if hiddenAnswer then
 		display dialog dialogMessage default answer defaultValue with title dialogTitle buttons {"取消", "确定"} default button "确定" with hidden answer
@@ -421,27 +413,110 @@ on waitForAppStoreWindow()
 	error "未找到 App Store 窗口。"
 end waitForAppStoreWindow
 
-on clickMenuItem(menuBarItemName, menuItemName)
+on waitForStoreAuthActionItemNamed(targetNames)
+	repeat 40 times
+		try
+			if my storeAuthActionItemNamed(targetNames) is not missing value then return true
+		end try
+		delay 0.25
+	end repeat
+	error "未找到目标认证菜单项。"
+end waitForStoreAuthActionItemNamed
+
+on clickStoreAuthActionItemNamed(targetNames)
 	tell application "System Events"
 		tell application process appStoreProcessName
-			click menu item menuItemName of menu 1 of menu bar item menuBarItemName of menu bar 1
+			set authActionItem to my storeAuthActionItemNamed(targetNames)
+			if authActionItem is missing value then error "未找到目标认证菜单项。"
+			click authActionItem
 		end tell
 	end tell
-end clickMenuItem
+end clickStoreAuthActionItemNamed
 
-on trySignOut(menuBarItemName, signOutName)
-	try
-		my clickMenuItem(menuBarItemName, signOutName)
-	end try
-end trySignOut
+on clickCurrentStoreAuthActionItem()
+	tell application "System Events"
+		tell application process appStoreProcessName
+			set authActionItem to my storeAuthActionItem()
+			set authActionName to name of authActionItem as text
+			click authActionItem
+			return authActionName
+		end tell
+	end tell
+end clickCurrentStoreAuthActionItem
+
+on storeAuthActionItem()
+	set authActionItem to my storeAuthActionItemNamed(signOutMenuItemNames)
+	if authActionItem is not missing value then return authActionItem
+	
+	set authActionItem to my storeAuthActionItemNamed(signInMenuItemNames)
+	if authActionItem is not missing value then return authActionItem
+	
+	error "未找到可用的登录或登出菜单项。"
+end storeAuthActionItem
+
+on storeAuthActionItemNamed(targetNames)
+	tell application "System Events"
+		tell application process appStoreProcessName
+			set authMenuIndex to my authMenuBarItemIndex()
+			if authMenuIndex is 0 then return missing value
+			return my firstMenuItemNamed(authMenuIndex, targetNames)
+		end tell
+	end tell
+end storeAuthActionItemNamed
+
+on authMenuBarItemIndex()
+	tell application "System Events"
+		tell application process appStoreProcessName
+			set menuBarItemCount to count of menu bar items of menu bar 1
+			repeat with idx from 1 to menuBarItemCount
+				try
+					set itemName to name of menu bar item idx of menu bar 1 as text
+					if my textMatchesAny(itemName, storeMenuBarItemNames) then return idx
+				end try
+			end repeat
+		end tell
+	end tell
+	error "未找到商店菜单。"
+end authMenuBarItemIndex
+
+on firstMenuItemNamed(menuBarItemIndex, targetNames)
+	tell application "System Events"
+		tell application process appStoreProcessName
+			set menuItemsList to menu items of menu 1 of menu bar item menuBarItemIndex of menu bar 1
+			repeat with currentItem in menuItemsList
+				if my menuItemMatchesAny(contents of currentItem, targetNames) then return contents of currentItem
+			end repeat
+		end tell
+	end tell
+	return missing value
+end firstMenuItemNamed
+
+on menuItemMatchesAny(theMenuItem, targetNames)
+	tell application "System Events"
+		try
+			set itemName to name of theMenuItem
+			if itemName is missing value then return false
+			return my textMatchesAny(itemName as text, targetNames)
+		on error
+			return false
+		end try
+	end tell
+end menuItemMatchesAny
+
+on textMatchesAny(theText, targetNames)
+	set normalizedText to my trimText(theText)
+	if normalizedText is "" then return false
+	repeat with targetName in targetNames
+		if normalizedText is (contents of targetName) then return true
+	end repeat
+	return false
+end textMatchesAny
 
 on dismissExistingLoginSheet()
 	repeat 3 times
 		try
 			if my loginFormExists() is false then exit repeat
-			if my clickLoginFormButton({"取消", "Cancel"}) is false then
-				tell application "System Events" to key code 53
-			end if
+			tell application "System Events" to key code 53
 			delay 0.6
 		on error
 			exit repeat
@@ -458,6 +533,24 @@ on waitForLoginForm()
 	end repeat
 	error "登录窗口没有出现。"
 end waitForLoginForm
+
+on waitForSecondStepReady(account)
+	repeat 80 times
+		try
+			if my loginFormExists() then
+				tell application "System Events"
+					tell application process appStoreProcessName
+						set loginForm to my currentLoginForm()
+						set accountFieldValue to value of text field 2 of loginForm as text
+						if accountFieldValue is account then return true
+					end tell
+				end tell
+			end if
+		end try
+		delay 0.25
+	end repeat
+	error "密码输入步骤没有准备好。"
+end waitForSecondStepReady
 
 on loginFormExists()
 	tell application "System Events"
@@ -490,18 +583,6 @@ on fillSecondStep(account, pwd)
 	error "无法填写密码输入框。"
 end fillSecondStep
 
-on typeIntoField(theField, theText)
-	tell application "System Events"
-		click theField
-		delay 0.2
-		keystroke "a" using command down
-		delay 0.1
-		key code 51
-		delay 0.1
-		keystroke theText
-	end tell
-end typeIntoField
-
 on currentLoginForm()
 	tell application "System Events"
 		tell application process appStoreProcessName
@@ -509,18 +590,3 @@ on currentLoginForm()
 		end tell
 	end tell
 end currentLoginForm
-
-on clickLoginFormButton(buttonNames)
-	tell application "System Events"
-		tell application process appStoreProcessName
-			set loginForm to my currentLoginForm()
-			repeat with buttonName in buttonNames
-				try
-					click button (contents of buttonName) of loginForm
-					return true
-				end try
-			end repeat
-		end tell
-	end tell
-	return false
-end clickLoginFormButton
